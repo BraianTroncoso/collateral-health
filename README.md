@@ -1,11 +1,25 @@
 # Collateral Arrangement health
 
+[![CI](https://github.com/BraianTroncoso/collateral-health/actions/workflows/ci.yml/badge.svg)](https://github.com/BraianTroncoso/collateral-health/actions/workflows/ci.yml)
+
 A library that answers one question: given a Collateral Arrangement and the event that triggered the
 check, what is its health status?
 
 It is a pure, synchronous function of its inputs. No clock, no randomness, no I/O, no runtime
 dependencies. Prices and the previous status are supplied by the caller, so an HTTP handler, a
 revaluation job and a replay of yesterday's book all run the same code and get the same answers.
+
+## Where to look first
+
+`src/policy.ts` is the whole problem in about a hundred lines. It takes a previous status, a trigger
+and a band, and returns a status together with the rule that produced it. `tests/policy.test.ts`
+covers all forty-eight combinations of the three as a pair of tables. If you read two files, read
+those two.
+
+Everything else is support: `src/valuation.ts` turns collateral into limits, and the value objects
+make sure nothing impossible reaches either of them. The calls I had to make where the brief is
+silent or contradicts itself are argued under [assumptions and decisions](#assumptions-and-decisions),
+and the contradiction is the fourth one.
 
 ## What it computes
 
@@ -60,7 +74,47 @@ controller renders the limits. A job needs to explain why a status changed, whic
 `reason` are for, and needs to see the market position even when policy is holding the status behind
 it, which is what `band` is for.
 
-## The rules, in one table
+## The rules
+
+An arrangement enters the machine when a loan is linked to it, and moves from there on every
+recompute: a price move, a change in balance, a repayment.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+
+    GS  : Good Standing
+    NM  : Near Margin
+    IMC : Initial Margin Call
+    MMC : Maintenance Margin Call
+    LIQ : Liquidation
+
+    [*] --> GS  : linked below initial
+    [*] --> IMC : linked at or above initial
+
+    GS  --> NM  : reaches initial
+    GS  --> MMC : reaches maintenance
+    GS  --> LIQ : reaches liquidation
+    NM  --> MMC : reaches maintenance
+    NM  --> LIQ : reaches liquidation
+    MMC --> LIQ : reaches liquidation
+
+    IMC --> IMC : held, never promoted
+    MMC --> MMC : held
+    LIQ --> LIQ : held
+
+    NM  --> GS  : falls below initial
+    IMC --> GS  : falls below initial
+    MMC --> GS  : falls below initial
+    LIQ --> GS  : falls below initial
+```
+
+Two things are worth reading off the diagram. Every arrow out of a called arrangement points either
+sideways to a more severe status or all the way home to Good Standing, never one step back down. And
+an Initial Margin Call has no incoming arrow other than the one from a link, which is not an
+oversight: it is the rule the whole model turns on.
+
+### The same thing, exhaustively
 
 Abbreviated: GS good standing, NM near margin, IMC initial margin call, MMC maintenance margin call,
 LIQ liquidation.
